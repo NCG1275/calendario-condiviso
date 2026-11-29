@@ -398,7 +398,7 @@ function findCalendarIdBySummary_(summary) {
 
 // Canonical codes from the planner's TIME_SHIFT_COLORS and destination catalog.
 const PUBLISHED_SHIFT_PATTERN = /^(8-14|8-15|8-16|8-20|14-20|20-24|0-8)(\*\*)?(?:\s+-\s+(.+))?$/;
-const PUBLISHED_REST_AND_ON_CALL = new Set(['R', 'RS', 'RO', 'RF', 'REP GIORNO', 'REP NOTTE']);
+const PUBLISHED_UNTIMED_CODES = new Set(['R', 'RS', 'RO', 'RF', 'F', 'REP GIORNO', 'REP NOTTE']);
 const PUBLISHED_DESTINATIONS = new Set([
   'CH.GEN', 'CH.URG', 'COLOP', 'DS', 'SG', 'G', 'GPO', 'OCUL.PED', 'OCUL.POL',
   'ORL', 'ORL.PED', 'EMO', 'ENDO', 'GINE', 'ORTO', 'PLAST', 'RADIOLOGIA', 'VASC',
@@ -409,7 +409,7 @@ function mapShiftEventForClient_(event) {
   if (event.status === 'cancelled' || privateProperties.plannerTurniBroadcast !== '1') return null;
 
   let summary = String(event.summary || '').trim().toUpperCase();
-  if (!PUBLISHED_REST_AND_ON_CALL.has(summary)) {
+  if (!PUBLISHED_UNTIMED_CODES.has(summary)) {
     const match = PUBLISHED_SHIFT_PATTERN.exec(summary);
     if (!match) return null;
     const destinations = match[3] ? match[3].split('+').map(function(part) { return part.trim(); }) : [];
