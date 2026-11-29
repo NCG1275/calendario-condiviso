@@ -398,6 +398,7 @@ function findCalendarIdBySummary_(summary) {
 
 // Canonical codes from the planner's TIME_SHIFT_COLORS and destination catalog.
 const PUBLISHED_SHIFT_PATTERN = /^(8-14|8-15|8-16|8-20|14-20|20-24|0-8)(\*\*)?(?:\s+-\s+(.+))?$/;
+const PUBLISHED_REST_AND_ON_CALL = new Set(['R', 'RS', 'RO', 'RF', 'REP GIORNO', 'REP NOTTE']);
 const PUBLISHED_DESTINATIONS = new Set([
   'CH.GEN', 'CH.URG', 'COLOP', 'DS', 'SG', 'G', 'GPO', 'OCUL.PED', 'OCUL.POL',
   'ORL', 'ORL.PED', 'EMO', 'ENDO', 'GINE', 'ORTO', 'PLAST', 'RADIOLOGIA', 'VASC',
@@ -407,15 +408,18 @@ function mapShiftEventForClient_(event) {
   const privateProperties = ((event.extendedProperties || {}).private || {});
   if (event.status === 'cancelled' || privateProperties.plannerTurniBroadcast !== '1') return null;
 
-  const match = PUBLISHED_SHIFT_PATTERN.exec(String(event.summary || '').trim().toUpperCase());
-  if (!match) return null;
-  const destinations = match[3] ? match[3].split('+').map(function(part) { return part.trim(); }) : [];
-  if (destinations.some(function(code) { return !PUBLISHED_DESTINATIONS.has(code.replace(/\.RB$/, '')); })) return null;
+  let summary = String(event.summary || '').trim().toUpperCase();
+  if (!PUBLISHED_REST_AND_ON_CALL.has(summary)) {
+    const match = PUBLISHED_SHIFT_PATTERN.exec(summary);
+    if (!match) return null;
+    const destinations = match[3] ? match[3].split('+').map(function(part) { return part.trim(); }) : [];
+    if (destinations.some(function(code) { return !PUBLISHED_DESTINATIONS.has(code.replace(/\.RB$/, '')); })) return null;
+    summary = match[1] + (match[2] || '') + (destinations.length ? ' - ' + destinations.join('+') : '');
+  }
 
   const start = (event.start && (event.start.dateTime || event.start.date)) || '';
   const end = (event.end && (event.end.dateTime || event.end.date)) || '';
   if (!Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) || Date.parse(end) <= Date.parse(start)) return null;
-  const summary = match[1] + (match[2] || '') + (destinations.length ? ' - ' + destinations.join('+') : '');
   return {
     id: event.id || '',
     summary: summary,
