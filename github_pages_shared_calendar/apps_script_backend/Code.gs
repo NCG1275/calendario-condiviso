@@ -396,12 +396,18 @@ function findCalendarIdBySummary_(summary) {
   throw new Error('Calendario non disponibile: ' + summary + '.');
 }
 
-// Canonical codes from the planner's TIME_SHIFT_COLORS and destination catalog.
-const PUBLISHED_SHIFT_PATTERN = /^(8-14|8-15|8-16|8-20|14-20|20-24|0-8)(\*\*)?(?:\s+-\s+(.+))?$/;
-const PUBLISHED_UNTIMED_CODES = new Set(['R', 'RS', 'RO', 'RF', 'F', 'REP GIORNO', 'REP NOTTE']);
+// SHIFT_DEFINITIONS, NON_TIMED_ASSIGNMENTS and legacy aliases supported by the planner.
+const PUBLISHED_ASSIGNMENT_CODES = new Set([
+  '8-14', '8-15', '8-16', '8-20', '14-20', '20-24', '0-8',
+  'R', 'RS', 'RO', 'RF', 'F', 'PT', 'CSM', 'CSNM', 'CS', 'C',
+  'AGGPF', 'AGGPO', 'AGGP', 'AF', 'AO', 'M', 'L.104', 'L',
+]);
+const PUBLISHED_ON_CALL_CODES = new Set(['REP GIORNO', 'REP NOTTE']);
 const PUBLISHED_DESTINATIONS = new Set([
   'CH.GEN', 'CH.URG', 'COLOP', 'DS', 'SG', 'G', 'GPO', 'OCUL.PED', 'OCUL.POL',
   'ORL', 'ORL.PED', 'EMO', 'ENDO', 'GINE', 'ORTO', 'PLAST', 'RADIOLOGIA', 'VASC',
+  // Destination labels published by the desktop planner.
+  'CALÒ', 'PISANU', 'ZORCOLO', 'END',
 ]);
 
 function mapShiftEventForClient_(event) {
@@ -409,12 +415,13 @@ function mapShiftEventForClient_(event) {
   if (event.status === 'cancelled' || privateProperties.plannerTurniBroadcast !== '1') return null;
 
   let summary = String(event.summary || '').trim().toUpperCase();
-  if (!PUBLISHED_UNTIMED_CODES.has(summary)) {
-    const match = PUBLISHED_SHIFT_PATTERN.exec(summary);
-    if (!match) return null;
-    const destinations = match[3] ? match[3].split('+').map(function(part) { return part.trim(); }) : [];
+  if (!PUBLISHED_ON_CALL_CODES.has(summary)) {
+    const parts = summary.split(/\s+-\s+/);
+    const assignment = parts[0];
+    if (parts.length > 2 || !PUBLISHED_ASSIGNMENT_CODES.has(assignment.replace(/\*\*$/, ''))) return null;
+    const destinations = parts.length === 2 ? parts[1].split('+').map(function(part) { return part.trim(); }) : [];
     if (destinations.some(function(code) { return !PUBLISHED_DESTINATIONS.has(code.replace(/\.RB$/, '')); })) return null;
-    summary = match[1] + (match[2] || '') + (destinations.length ? ' - ' + destinations.join('+') : '');
+    summary = assignment + (destinations.length ? ' - ' + destinations.join('+') : '');
   }
 
   const start = (event.start && (event.start.dateTime || event.start.date)) || '';
