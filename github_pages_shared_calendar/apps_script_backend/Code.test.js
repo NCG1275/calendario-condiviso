@@ -60,6 +60,29 @@ console.log('Device session tests OK');
 
 // Read all published calendars, including colleagues without personal-login mappings.
 let calendarReads = 0;
+function publishedEvent(summary, date = '2026-10-26', overrides = {}) {
+  const nextDay = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10);
+  return {
+    summary,
+    start: { date }, end: { date: nextDay },
+    extendedProperties: { private: { plannerTurniBroadcast: '1' } },
+    ...overrides,
+  };
+}
+const validShift = publishedEvent('8-14** - ORL.PED.RB+GINE', '2026-10-26', {
+  id: 'secret-id', description: 'private', location: 'private',
+  start: { dateTime: '2026-10-26T08:00:00+01:00' },
+  end: { dateTime: '2026-10-26T14:00:00+01:00' },
+});
+const rejectedShifts = [
+  publishedEvent('Appuntamento privato'),
+  publishedEvent('8-14 - TESTO PRIVATO'),
+  publishedEvent('8-14 - ORL+TESTO PRIVATO'),
+  publishedEvent('8-14 - ORL', '2026-10-26', { extendedProperties: {} }),
+  publishedEvent('R'),
+  publishedEvent('REP NOTTE'),
+  publishedEvent('8-14', '2026-10-27', { status: 'cancelled' }),
+];
 context.Calendar = {
   CalendarList: { list(options) {
     calendarReads += 1;
@@ -72,12 +95,12 @@ context.Calendar = {
     assert.equal(options.timeMin, '2026-10-26T00:00:00+02:00');
     assert.equal(options.timeMax, '2026-11-02T00:00:00+01:00');
     if (id === 'missing') throw new Error('Calendar unavailable');
-    if (id === 'cardia') return { items: [{ summary: '20-24 - CARDIA', start: { date: '2026-10-28' } }] };
-    if (options.pageToken) return { items: [{ summary: '14-20', start: { date: '2026-10-27' } }] };
+    if (id === 'cardia') return { items: [publishedEvent('20-24', '2026-10-28')] };
+    if (options.pageToken) return { items: [publishedEvent('14-20', '2026-10-27')] };
     return { items: [
-      { id: 'secret-id', description: 'private', summary: '8-14** - SALA', start: { dateTime: '2026-10-26T08:00:00+01:00' } },
-      { summary: 'R', start: { date: '2026-11-02' } },
-      { summary: 'R', status: 'cancelled', start: { date: '2026-10-27' } },
+      validShift,
+      publishedEvent('8-14', '2026-11-02'),
+      ...rejectedShifts,
     ], nextPageToken: 'more' };
   } },
 };
@@ -85,8 +108,9 @@ const group = context.getGroupShifts_({ start: '2026-10-26', end: '2026-11-02' }
 assert.equal(calendarReads, 2);
 assert.equal(group.colleagues.map(c => c.name).join(','), 'Aru,Cabianca,Cardia,Casula,Corda,Del Rio,Desogus,Mattana,Pili,Piras D,Piras F,Pistincu,Pitzalis,Puddu,Sanna,Tolu');
 assert.equal(group.colleagues.find(c => c.name === 'Cardia').unpublished, false);
-assert.equal(group.colleagues.find(c => c.name === 'Cardia').events[0].summary, '20-24 - CARDIA');
+assert.equal(group.colleagues.find(c => c.name === 'Cardia').events[0].summary, '20-24');
 assert.equal(group.colleagues[0].events.length, 2);
+assert.equal(group.colleagues[0].events[0].summary, '8-14** - ORL.PED.RB+GINE');
 assert.equal(group.colleagues.find(c => c.name === 'Corda').unavailable, true);
 assert.equal(group.colleagues.find(c => c.name === 'Corda').unpublished, false);
 assert.equal(group.colleagues.find(c => c.name === 'Mattana').unpublished, true);
@@ -146,10 +170,12 @@ context.getVerifiedUser_ = () => ({email:'cordalaura3@gmail.com', name:'Laura Co
 context.Calendar.CalendarList.list = () => ({items:[{id:'corda-test-calendar',summary:'Turni Corda'}]});
 context.Calendar.Events.list = id => {
   assert.equal(id,'corda-test-calendar');
-  return {items:[{summary:'8-14 - SALA',start:{date:'2026-10-26'}}]};
+  return { items: [validShift, ...rejectedShifts] };
 };
 const corda = context.getPersonalShifts_({start:'2026-10-26',end:'2026-11-02'},'synthetic-token','');
 assert.equal(corda.calendarName,'Turni Corda');
 assert.equal(corda.events.length,1);
+assert.equal(corda.events[0].description, undefined);
+assert.equal(corda.events[0].location, undefined);
 assert.throws(() => context.resolveShiftCalendarSummary_('unknown@example.test','Unknown'), /Nessun calendario/);
 console.log('All newly published doctors mapped; Corda personal shifts read the correct calendar OK');

@@ -149,8 +149,8 @@ function getPersonalShifts_(payload, idToken, sessionToken) {
     range: { start: payload.start, end: payload.end },
     updatedAt: new Date().toISOString(),
     events: (response.items || [])
-      .filter(function(item) { return item.status !== 'cancelled'; })
-      .map(mapShiftEventForClient_),
+      .map(mapShiftEventForClient_)
+      .filter(Boolean),
   };
 }
 
@@ -200,10 +200,11 @@ function getGroupShifts_(payload, idToken, sessionToken) {
         if (eventPageToken) options.pageToken = eventPageToken;
         const response = Calendar.Events.list(calendar.id, options);
         (response.items || []).forEach(function(event) {
-          const start = (event.start && (event.start.dateTime || event.start.date)) || '';
-          const date = start.slice(0, 10);
-          if (event.status !== 'cancelled' && date >= payload.start && date < payload.end) {
-            colleague.events.push({ summary: event.summary || 'Turno', start: date });
+          const shift = mapShiftEventForClient_(event);
+          if (!shift) return;
+          const date = shift.start.slice(0, 10);
+          if (date >= payload.start && date < payload.end) {
+            colleague.events.push({ summary: shift.summary, start: date });
           }
         });
         eventPageToken = response.nextPageToken || '';
@@ -395,16 +396,32 @@ function findCalendarIdBySummary_(summary) {
   throw new Error('Calendario non disponibile: ' + summary + '.');
 }
 
+// Canonical codes from the planner's TIME_SHIFT_COLORS and destination catalog.
+const PUBLISHED_SHIFT_PATTERN = /^(8-14|8-15|8-16|8-20|14-20|20-24|0-8)(\*\*)?(?:\s+-\s+(.+))?$/;
+const PUBLISHED_DESTINATIONS = new Set([
+  'CH.GEN', 'CH.URG', 'COLOP', 'DS', 'SG', 'G', 'GPO', 'OCUL.PED', 'OCUL.POL',
+  'ORL', 'ORL.PED', 'EMO', 'ENDO', 'GINE', 'ORTO', 'PLAST', 'RADIOLOGIA', 'VASC',
+]);
+
 function mapShiftEventForClient_(event) {
   const privateProperties = ((event.extendedProperties || {}).private || {});
+  if (event.status === 'cancelled' || privateProperties.plannerTurniBroadcast !== '1') return null;
+
+  const match = PUBLISHED_SHIFT_PATTERN.exec(String(event.summary || '').trim().toUpperCase());
+  if (!match) return null;
+  const destinations = match[3] ? match[3].split('+').map(function(part) { return part.trim(); }) : [];
+  if (destinations.some(function(code) { return !PUBLISHED_DESTINATIONS.has(code.replace(/\.RB$/, '')); })) return null;
+
+  const start = (event.start && (event.start.dateTime || event.start.date)) || '';
+  const end = (event.end && (event.end.dateTime || event.end.date)) || '';
+  if (!Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) || Date.parse(end) <= Date.parse(start)) return null;
+  const summary = match[1] + (match[2] || '') + (destinations.length ? ' - ' + destinations.join('+') : '');
   return {
     id: event.id || '',
-    summary: event.summary || 'Turno',
-    description: event.description || '',
-    location: event.location || '',
+    summary: summary,
     colorId: String(event.colorId || ''),
-    start: (event.start && (event.start.dateTime || event.start.date)) || '',
-    end: (event.end && (event.end.dateTime || event.end.date)) || '',
+    start: start,
+    end: end,
     updated: event.updated || '',
     dayName: privateProperties.plannerDayName || '',
     slotKey: privateProperties.plannerSlotKey || '',
