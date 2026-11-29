@@ -74,12 +74,14 @@ const validShift = publishedEvent('8-14** - ORL.PED.RB+GINE', '2026-10-26', {
   start: { dateTime: '2026-10-26T08:00:00+01:00' },
   end: { dateTime: '2026-10-26T14:00:00+01:00' },
 });
-const restAndOnCall = ['R', 'RS', 'RO', 'RF', 'REP GIORNO', 'REP NOTTE'];
-const validRestAndOnCall = restAndOnCall.map(summary => publishedEvent(summary, '2026-10-26', {
+const untimedCodes = ['R', 'RS', 'RO', 'RF', 'F', 'REP GIORNO', 'REP NOTTE'];
+const validUntimedEvents = untimedCodes.map(summary => publishedEvent(summary, '2026-10-26', {
   description: 'Nota privata',
   location: 'Luogo privato',
 }));
 const rejectedShifts = [
+  publishedEvent('F - TESTO PRIVATO'),
+  publishedEvent('F', '2026-10-26', { extendedProperties: {} }),
   publishedEvent('Appuntamento privato'),
   publishedEvent('8-14 - TESTO PRIVATO'),
   publishedEvent('8-14 - ORL+TESTO PRIVATO'),
@@ -105,7 +107,7 @@ context.Calendar = {
     if (options.pageToken) return { items: [publishedEvent('14-20', '2026-10-27')] };
     return { items: [
       validShift,
-      ...validRestAndOnCall,
+      ...validUntimedEvents,
       publishedEvent('8-14', '2026-11-02'),
       ...rejectedShifts,
     ], nextPageToken: 'more' };
@@ -117,7 +119,7 @@ assert.equal(group.colleagues.map(c => c.name).join(','), 'Aru,Cabianca,Cardia,C
 assert.equal(group.colleagues.find(c => c.name === 'Cardia').unpublished, false);
 assert.equal(group.colleagues.find(c => c.name === 'Cardia').events[0].summary, '20-24');
 assert.deepEqual(Array.from(group.colleagues[0].events, event => event.summary),
-  ['8-14** - ORL.PED.RB+GINE', ...restAndOnCall, '14-20']);
+  ['8-14** - ORL.PED.RB+GINE', ...untimedCodes, '14-20']);
 assert.equal(group.colleagues.find(c => c.name === 'Corda').unavailable, true);
 assert.equal(group.colleagues.find(c => c.name === 'Corda').unpublished, false);
 assert.equal(group.colleagues.find(c => c.name === 'Mattana').unpublished, true);
@@ -177,12 +179,12 @@ context.getVerifiedUser_ = () => ({email:'cordalaura3@gmail.com', name:'Laura Co
 context.Calendar.CalendarList.list = () => ({items:[{id:'corda-test-calendar',summary:'Turni Corda'}]});
 context.Calendar.Events.list = id => {
   assert.equal(id,'corda-test-calendar');
-  return { items: [validShift, ...validRestAndOnCall, ...rejectedShifts] };
+  return { items: [validShift, ...validUntimedEvents, ...rejectedShifts] };
 };
 const corda = context.getPersonalShifts_({start:'2026-10-26',end:'2026-11-02'},'synthetic-token','');
 assert.equal(corda.calendarName,'Turni Corda');
 assert.deepEqual(Array.from(corda.events, event => event.summary),
-  ['8-14** - ORL.PED.RB+GINE', ...restAndOnCall]);
+  ['8-14** - ORL.PED.RB+GINE', ...untimedCodes]);
 assert.ok(corda.events.every(event => event.description === undefined && event.location === undefined));
 assert.throws(() => context.resolveShiftCalendarSummary_('unknown@example.test','Unknown'), /Nessun calendario/);
 console.log('All newly published doctors mapped; Corda personal shifts read the correct calendar OK');
