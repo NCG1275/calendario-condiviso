@@ -7,6 +7,7 @@ __pycache__/
 *.pyc
 
 # output locali
+/planner_data.json
 output/
 build_release/
 dist_release/
