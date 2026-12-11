@@ -8,8 +8,8 @@ dagli artefatti delle build.
 
 Lo schema in `migrations/` riguarda le richieste della pagina principale. I turni
 pubblicati seguono il loro flusso attuale. La migrazione SQL crea soltanto lo
-schema. Il Worker, l'esportatore e l'importatore sono da implementare prima del
-passaggio in produzione.
+schema. Il Worker e la scrittura su D1 verranno implementati prima del passaggio
+in produzione.
 
 ## Regole dell'API
 
@@ -60,6 +60,22 @@ passaggio in produzione.
    API. Conservare Google Calendar come archivio di recupero. Se occorre tornare
    al sistema precedente dopo aver accettato scritture sul nuovo, esportare e
    riconciliare prima le richieste create, modificate o cancellate nel frattempo.
+
+## Controllo dell'importazione
+
+`check-google-calendar-import.mts` richiede Node.js 22.18 o successivo. Riceve
+su standard input l'archivio verificato dall'utility locale di backup e prova lo
+schema in SQLite in memoria. L'utility può fornire il contenuto tramite un pipe
+in memoria, così i dati decifrati restano fuori da file e output. Il controllo
+stampa soltanto i conteggi aggregati.
+
+L'ID interno della richiesta storica deriva dall'ID dell'evento Google. Le
+cancellazioni complete vengono trattate come record cancellati, usando
+l'ultimo aggiornamento di Google come riferimento temporale. Le richieste
+sovrapposte sono conteggiate come bloccanti. Il controllo prova due volte le
+righe compatibili, ne verifica il contenuto riletto e termina con codice 2 se
+alcuni eventi richiedono riconciliazione. Il codice 1 indica un errore del
+controllo. Un esito positivo non scrive sul database remoto.
 
 - [Google Calendar API: elenco eventi e paginazione](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
 - [Cloudflare D1: migrazioni SQL](https://developers.cloudflare.com/d1/reference/migrations/)
