@@ -71,11 +71,25 @@ stampa soltanto i conteggi aggregati.
 
 L'ID interno della richiesta storica deriva dall'ID dell'evento Google. Le
 cancellazioni complete vengono trattate come record cancellati, usando
-l'ultimo aggiornamento di Google come riferimento temporale. Le richieste
-sovrapposte sono conteggiate come bloccanti. Il controllo prova due volte le
+l'ultimo aggiornamento di Google come riferimento temporale. Per ciascuna
+sovrapposizione storica, la seconda migrazione permette di registrare
+in `historical_overlaps` gli ID Google, il proprietario, la tipologia e le date.
+Il trigger ammette una coppia sovrapposta solo se entrambi gli eventi coincidono
+con le rispettive registrazioni. L'API ordinaria deve riservare gli ID Google e
+la tabella delle eccezioni all'importatore. Il controllo prova due volte le
 righe compatibili, ne verifica il contenuto riletto e termina con codice 2 se
 alcuni eventi richiedono riconciliazione. Il codice 1 indica un errore del
-controllo. Un esito positivo non scrive sul database remoto.
+controllo. Per impostazione predefinita la prova avviene soltanto in memoria.
+
+L'opzione esplicita `--d1` richiede entrambe le migrazioni già applicate al
+database di destinazione e le variabili temporanee `D1_ACCOUNT_ID`,
+`D1_DATABASE_ID`, `D1_TOKEN` e `APPROVED_SNAPSHOT_SHA256`. Quest'ultima è
+l'impronta SHA-256 del JSON canonico decifrato già approvato. Usare un processo
+locale che passi i dati via stdin e le credenziali nell'ambiente del processo.
+Le due tabelle devono essere vuote o contenere esattamente i dati previsti.
+Ogni tabella viene caricata con una sola istruzione e riletta per il confronto.
+Se si interrompe dopo la registrazione delle eccezioni, ripetere con la stessa
+copia verificata. Qualsiasi divergenza blocca l'importazione.
 
 - [Google Calendar API: elenco eventi e paginazione](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
 - [Cloudflare D1: migrazioni SQL](https://developers.cloudflare.com/d1/reference/migrations/)

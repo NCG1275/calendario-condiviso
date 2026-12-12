@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 type JsonRecord = Record<string, unknown>;
@@ -111,10 +112,17 @@ function findOverlaps(rows: RequestRow[]) {
   return { affected, affectedGroups };
 }
 
-function verifyInsertAndReadback(rows: RequestRow[]): void {
+function verifyInsertAndReadback(rows: RequestRow[], affected: Set<string>) {
   const db = new DatabaseSync(':memory:');
   try {
     db.exec(readFileSync(new URL('./migrations/0001_create_requests.sql', import.meta.url), 'utf8'));
+    db.exec(readFileSync(new URL('./migrations/0002_historical_overlaps.sql', import.meta.url), 'utf8'));
+    const approve = db.prepare('INSERT INTO historical_overlaps VALUES (?, ?, ?, ?, ?)');
+    for (const row of rows) {
+      if (affected.has(row.id)) {
+        approve.run(row.id, row.ownerEmail, row.requestTypeKey, row.start, row.end);
+      }
+    }
     const insert = db.prepare(`
       INSERT INTO requests (
         id, google_event_id, owner_email, owner_name, summary, request_type_key, description,
@@ -138,25 +146,91 @@ function verifyInsertAndReadback(rows: RequestRow[]): void {
         restored.some((row) => JSON.stringify(Object.values(row)) !== expected.get(String(row.id)))) {
       throw new Error('SQL trial readback does not match the proposed import rows');
     }
+    return { requests: restored, historical_overlaps: db.prepare('SELECT * FROM historical_overlaps').all() };
   } finally {
     db.close();
   }
 }
 
+type Trial = ReturnType<typeof verifyInsertAndReadback>;
+
+async function importToD1(trial: Trial) {
+  const { D1_ACCOUNT_ID, D1_DATABASE_ID, D1_TOKEN } = process.env;
+  if (!D1_ACCOUNT_ID || !D1_DATABASE_ID || !D1_TOKEN ||
+      !/^[a-f0-9]{32}$/.test(D1_ACCOUNT_ID) || !/^[a-f0-9-]{36}$/.test(D1_DATABASE_ID)) {
+    throw new Error('D1 target missing');
+  }
+  const url = `https://api.cloudflare.com/client/v4/accounts/${D1_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query`;
+  async function query(sql: string, params: string[] = []): Promise<JsonRecord[]> {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${D1_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sql, params }),
+      redirect: 'error',
+    });
+    const reply = object(await response.json());
+    const result = Array.isArray(reply.result) ? object(reply.result[0]) : {};
+    if (!response.ok || !reply.success || !result.success || !Array.isArray(result.results)) {
+      console.error('D1 query failed, HTTP', response.status);
+      throw new Error('D1 query failed');
+    }
+    return result.results;
+  }
+
+  // Each table is inserted in a single statement. Retry only after comparing existing data.
+  const tables = ['historical_overlaps', 'requests'] as const;
+  const empty = new Set<string>();
+  async function compare(table: keyof Trial, allowEmpty: boolean) {
+    const source = trial[table];
+    const columns = Object.keys(source[0]);
+    const actual = await query(`SELECT ${columns.join(', ')} FROM ${table}`);
+    if (!actual.length && allowEmpty) {
+      empty.add(table);
+      return;
+    }
+    const encode = (row: JsonRecord) => JSON.stringify(columns.map(column => row[column]));
+    const byId = new Map(source.map(row => [String(row.google_event_id), encode(row)]));
+    if (actual.length !== byId.size ||
+        actual.some(row => byId.get(String(row.google_event_id)) !== encode(row))) {
+      console.error('D1 data mismatch in', table);
+      throw new Error('Destination differs from the verified snapshot');
+    }
+    console.log('D1 verified', table, actual.length);
+  }
+  for (const table of tables) await compare(table, true);
+  for (const table of tables) {
+    if (!empty.has(table)) continue;
+    const source = trial[table];
+    const columns = Object.keys(source[0]);
+    const fields = columns.map(column => `json_extract(value, '$.${column}')`);
+    await query(`INSERT INTO ${table} (${columns.join(', ')})
+      SELECT ${fields.join(', ')} FROM json_each(?)
+      WHERE NOT EXISTS (SELECT 1 FROM ${table})`, [JSON.stringify(source)]);
+    await compare(table, false);
+  }
+}
+
 try {
-  const events = getEvents(JSON.parse(readFileSync(0, 'utf8')));
+  const input = readFileSync(0);
+  const events = getEvents(JSON.parse(input.toString('utf8')));
   const rows = events.map(toRequest).filter((row): row is RequestRow => row !== null);
   const { affected, affectedGroups } = findOverlaps(rows);
-  const candidates = rows.filter((row) => !affected.has(row.id));
-  verifyInsertAndReadback(candidates);
-  const blockers = events.length - candidates.length;
+  const trial = verifyInsertAndReadback(rows, affected);
+  const blockers = events.length - rows.length;
+  if (process.argv.includes('--d1')) {
+    if (blockers || !affected.size ||
+        createHash('sha256').update(input).digest('hex') !== process.env.APPROVED_SNAPSHOT_SHA256) {
+      throw new Error('Unexpected migration snapshot');
+    }
+    await importToD1(trial);
+  }
   console.log(JSON.stringify({
     sourceEvents: events.length,
     sourceCancelled: events.filter((event) => event.status === 'cancelled').length,
     unsupportedEvents: events.length - rows.length,
     overlapGroups: affectedGroups,
     overlapEvents: affected.size,
-    insertedAndReadBack: candidates.length,
+    insertedAndReadBack: rows.length,
     blockedEvents: blockers,
     readyForImport: blockers === 0,
   }, null, 2));
