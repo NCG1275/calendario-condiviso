@@ -8,6 +8,7 @@ interface Env {
   SHIFTS: { prepare(sql: string): Statement };
   BRIDGE_TOKEN: string;
   PUBLISH_TOKEN: string;
+  PLANNER_SIGNING_KEY: string;
 }
 
 function reply(result: unknown, status = 200) {
@@ -44,11 +45,26 @@ function validTime(value: string) {
     (value.length === 10 || /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|\+0[12]:00)$/.test(value));
 }
 
-async function publish(request: Request, env: Env) {
-  if (!env.PUBLISH_TOKEN || request.headers.get('Authorization') !== 'Bearer ' + env.PUBLISH_TOKEN)
+async function authorized(request: Request, env: Env, path: string, body: string) {
+  const auth = request.headers.get('Authorization') || '';
+  // Existing publishers remain operational during the managed rollout.
+  if (env.PUBLISH_TOKEN && auth === 'Bearer ' + env.PUBLISH_TOKEN) return true;
+  const match = /^Planner (\d{10})\.([a-f0-9]{64})$/.exec(auth);
+  if (!match || !env.PLANNER_SIGNING_KEY || Math.abs(Date.now()/1000 - Number(match[1])) > 120)
+    return false;
+  const bytes = (hex: string) => Uint8Array.from(hex.match(/../g) || [], pair => parseInt(pair,16));
+  const key = await crypto.subtle.importKey('raw', bytes(env.PLANNER_SIGNING_KEY),
+    {name:'HMAC', hash:'SHA-256'}, false, ['verify']);
+  return crypto.subtle.verify('HMAC', key, bytes(match[2]),
+    new TextEncoder().encode('POST\n' + path + '\n' + match[1] + '\n' + body));
+}
+
+async function publish(request: Request, env: Env, path: string) {
+  const body = await request.text();
+  if (!await authorized(request,env,path,body))
     return reply({error:'Non autorizzato.'},401);
   const invalid = () => reply({error:'Settimana incompleta o turno non codificato.'},400);
-  const {monday, roster} = await request.json() as {monday:string; roster:Roster};
+  const {monday, roster} = JSON.parse(body) as {monday:string; roster:Roster};
   if (!validDay(monday) || new Date(monday).getUTCDay() !== 1 ||
       !roster || Object.keys(roster).length !== doctors.length) return invalid();
   const next = new Date(Date.parse(monday)+7*dayMs).toISOString().slice(0,10);
@@ -69,6 +85,7 @@ async function publish(request: Request, env: Env) {
       count++;
     }
   }
+  if (path === '/publish/verify') return reply({monday,count,verified:true});
   const saved = await env.SHIFTS.prepare(
     'INSERT INTO shift_weeks(monday,roster,published_at) VALUES (?,?,?) ' +
     'ON CONFLICT(monday) DO UPDATE SET roster=excluded.roster,published_at=excluded.published_at ' +
@@ -97,8 +114,9 @@ async function shifts(env: Env, start:string, end:string, name:string) {
 }
 
 async function handle(request: Request, env: Env) {
-  if (request.method === 'POST' && new URL(request.url).pathname === '/publish')
-    return publish(request, env);
+  const path = new URL(request.url).pathname;
+  if (request.method === 'POST' && (path === '/publish' || path === '/publish/verify'))
+    return publish(request, env, path);
   if (!env.BRIDGE_TOKEN || request.headers.get('Authorization') !== 'Bearer ' + env.BRIDGE_TOKEN) {
     return reply({ error: 'Non autorizzato.' }, 401);
   }

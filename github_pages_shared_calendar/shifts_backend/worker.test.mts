@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,7 +9,7 @@ for (const name of ['0001_shifts']) {
   db.exec(readFileSync(new URL('./migrations/' + name + '.sql', import.meta.url), 'utf8'));
 }
 const env = {
-  BRIDGE_TOKEN: 'test',
+  BRIDGE_TOKEN: 'test', PLANNER_SIGNING_KEY:'ab'.repeat(32),
   PUBLISH_TOKEN: 'write', SHIFTS: {
     prepare(sql: string) {
       const statement = db.prepare(sql);
@@ -49,3 +50,23 @@ assert.equal((await call({monday,roster})).status,200);
 assert.deepEqual(await (await read('personalShifts')).json(),[]);
 assert.equal(db.prepare('SELECT count(*) n FROM shift_history').get()?.n,1);
 console.log('Shifts OK');
+
+async function signed(path:string, signPath=path, age=0, change=false) {
+  const stamp = Math.floor(Date.now()/1000)-age;
+  const body = JSON.stringify({monday,roster:{...roster,Aru:[event]}});
+  const signature = createHmac('sha256',Buffer.from(env.PLANNER_SIGNING_KEY,'hex'))
+    .update('POST\n'+signPath+'\n'+stamp+'\n'+body).digest('hex');
+  return worker.fetch(new Request('https://example.test'+path, {
+    method:'POST', headers:{ Authorization:'Planner '+stamp+'.'+signature },
+    body: change ? body.replace('8-14','8-20') : body
+  }),env as unknown as Parameters<typeof worker.fetch>[1]);
+}
+assert.equal((await signed('/publish','/publish/verify')).status,401);
+assert.equal((await signed('/publish','/publish',200)).status,401);
+assert.equal((await signed('/publish','/publish',0,true)).status,401);
+assert.equal((await (await signed('/publish/verify')).json()).verified,true);
+assert.equal(db.prepare('SELECT count(*) n FROM shift_history').get()?.n,1);
+assert.equal((await (await signed('/publish')).json()).changed,true);
+assert.equal((await (await signed('/publish')).json()).changed,false);
+assert.equal(db.prepare('SELECT count(*) n FROM shift_history').get()?.n,2);
+console.log('Managed publisher OK');
