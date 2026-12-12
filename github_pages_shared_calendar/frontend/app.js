@@ -50,6 +50,10 @@ const els = {
   appStatus: document.getElementById('appStatus'),
   welcomeScreen: document.getElementById('welcomeScreen'),
   appScreen: document.getElementById('appScreen'),
+  sectionMenu: document.getElementById('sectionMenu'),
+  requestsView: document.getElementById('requestsView'),
+  requestsButton: document.getElementById('requestsButton'),
+  backToMenuButton: document.getElementById('backToMenuButton'),
   logoutButton: document.getElementById('logoutButton'),
   userCard: document.getElementById('userCard'),
   userPicture: document.getElementById('userPicture'),
@@ -113,6 +117,7 @@ function setBusy(isBusy) {
     els.deleteButton.disabled = !els.eventId.value || els.summary.disabled;
   }
   els.openCreateModalButton.disabled = isBusy || !hasAuthentication();
+  els.requestsButton.disabled = isBusy || !hasAuthentication();
   els.personalShiftsButton.disabled = isBusy || !hasAuthentication();
   els.groupShiftsButton.disabled = isBusy || !hasAuthentication();
 }
@@ -224,7 +229,14 @@ function showWelcome() {
   closeModal();
 }
 
+function showRequests(open) {
+  els.sectionMenu.classList.toggle('hidden', open);
+  els.requestsView.classList.toggle('hidden', !open);
+  window.scrollTo(0, 0);
+}
+
 function showApp() {
+  if (!state.isAuthenticated) showRequests(false);
   state.isAuthenticated = true;
   setSignedInUi(true);
   armInactivityTimer();
@@ -480,17 +492,17 @@ function sendPersonalShiftsMessage(message) {
 }
 
 function sharePersonalShiftsAuth() {
-  if (!hasAuthentication()) return;
+  if (!hasAuthentication() || els.personalShiftsPanel.classList.contains('hidden')) return;
   sendPersonalShiftsMessage({ type: 'planner-shared-auth', idToken: state.idToken, sessionToken: state.deviceSessionToken, view: state.shiftsView || 'personal' });
 }
 
 function openPersonalShifts(view = 'personal') {
   if (!hasAuthentication()) return;
   state.shiftsView = view === 'group' ? 'group' : 'personal';
-  const title = state.shiftsView === 'group' ? 'I turni del gruppo' : 'I miei turni';
+  const title = state.shiftsView === 'group' ? 'Turni settimanali di tutti' : 'I miei turni del mese';
   document.getElementById('personalShiftsTitle').textContent = title;
   els.personalShiftsFrame.title = title;
-  els.closePersonalShiftsButton.setAttribute('aria-label', 'Chiudi ' + title.toLowerCase());
+  els.appScreen.inert = true;
   els.personalShiftsPanel.classList.remove('hidden');
   document.body.classList.add('personal-shifts-open');
   sharePersonalShiftsAuth();
@@ -498,8 +510,13 @@ function openPersonalShifts(view = 'personal') {
 }
 
 function closePersonalShifts() {
+  const wasOpen = !els.personalShiftsPanel.classList.contains('hidden');
+  els.appScreen.inert = false;
   els.personalShiftsPanel.classList.add('hidden');
   document.body.classList.remove('personal-shifts-open');
+  if (wasOpen && hasAuthentication()) {
+    (state.shiftsView === 'group' ? els.groupShiftsButton : els.personalShiftsButton).focus();
+  }
 }
 
 function showOperationModal(message, title = 'Operazione in corso') {
@@ -710,13 +727,14 @@ function loadBootstrap(options = {}) {
   return jsonpRequest('bootstrap', { idToken: state.idToken })
     .then((data) => {
       if (!hasAuthentication() || credential !== (state.deviceSessionToken || state.idToken)) return false;
-      const hadEventsLoaded = state.events.length > 0;
+      const firstAccess = !state.isAuthenticated;
       state.user = data.user || null;
       state.events = data.events || [];
       showApp();
-      els.userPicture.src = data.user.picture || '';
+      els.userPicture.hidden = !data.user.picture;
+      if (data.user.picture) els.userPicture.src = data.user.picture;
       els.userName.textContent = data.user.name || 'Utente';
-      if (!hadEventsLoaded) {
+      if (firstAccess) {
         state.visibleMonth = startOfMonth(new Date());
       }
       renderMonthGrid();
@@ -934,7 +952,7 @@ async function onGoogleCredential(response) {
     sharePersonalShiftsAuth();
     return;
   }
-  showOperationModal('sto verificando il tuo accesso al calendario.', 'Accesso in corso');
+  showOperationModal('sto verificando il tuo accesso allo spazio riservato.', 'Accesso in corso');
   loadBootstrap().finally(() => hideOperationModal());
 }
 
@@ -950,7 +968,7 @@ async function initGoogleIdentity() {
   const savedSession = readDeviceSession();
   if (savedSession) {
     state.deviceSessionToken = savedSession.sessionToken;
-    showOperationModal('ripristino il tuo accesso al calendario.', 'Ripristino sessione');
+    showOperationModal('ripristino il tuo accesso allo spazio riservato.', 'Ripristino sessione');
     try {
       const restored = await loadBootstrap({ rethrow: true });
       if (restored) { sharePersonalShiftsAuth(); return; }
@@ -1058,6 +1076,15 @@ els.resetButton.addEventListener('click', () => {
 els.openCreateModalButton.addEventListener('click', () => {
   resetForm();
   openModal();
+});
+els.requestsButton.addEventListener('click', () => {
+  if (!hasAuthentication()) return;
+  showRequests(true);
+  els.backToMenuButton.focus();
+});
+els.backToMenuButton.addEventListener('click', () => {
+  showRequests(false);
+  els.requestsButton.focus();
 });
 els.personalShiftsButton.addEventListener('click', () => openPersonalShifts('personal'));
 els.groupShiftsButton.addEventListener('click', () => openPersonalShifts('group'));

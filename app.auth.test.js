@@ -77,6 +77,32 @@ async function check(source) {
   await signingIn;
   assert.equal(context.state.deviceSessionToken,'');
   assert.equal(revoked,session.sessionToken);
+
+  // The initial section is the menu. A refresh after editing stays in Requests.
+  const hidden = new Set();
+  for (const id of ['sectionMenu','requestsView','personalShiftsPanel']) {
+    els[id] = { classList: {
+      toggle: (_, hide) => hide ? hidden.add(id) : hidden.delete(id),
+      contains: () => hidden.has(id),
+    } };
+  }
+  context.window.scrollTo = context.setSignedInUi = () => {};
+  context.state.deviceSessionToken = session.sessionToken;
+  context.sendPersonalShiftsMessage = () => { shared++; };
+  for (const fn of ['showRequests','showApp','sharePersonalShiftsAuth']) use(fn);
+  context.showApp();
+  assert.ok(hidden.has('requestsView') && !hidden.has('sectionMenu'));
+  context.showRequests(true);
+  context.showApp();
+  assert.ok(!hidden.has('requestsView') && hidden.has('sectionMenu'));
+  context.showRequests(false);
+  hidden.add('personalShiftsPanel');
+  const before = shared;
+  context.sharePersonalShiftsAuth();
+  assert.equal(shared, before);
+  hidden.delete('personalShiftsPanel');
+  context.sharePersonalShiftsAuth();
+  assert.equal(shared, before + 1);
 }
 (async()=>{
   await check(fs.readFileSync(__dirname+'/app.js','utf8'));
