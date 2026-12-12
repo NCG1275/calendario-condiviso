@@ -3,8 +3,9 @@
 Questa variante usa:
 
 - `GitHub Pages` per il frontend statico
-- `Google Apps Script` come backend
-- `Google Calendar` come archivio eventi condiviso
+- `Google Apps Script` per login, sessioni e inoltro delle richieste
+- `Cloudflare Workers` e `D1` per le richieste condivise
+- `Google Calendar` per i turni pubblicati
 
 ## Perche' questa variante
 
@@ -23,6 +24,7 @@ Con `GitHub Pages` invece:
 - `frontend/styles.css`
 - `apps_script_backend/Code.gs`
 - `apps_script_backend/appsscript.json`
+- [Worker TypeScript, schema D1 e importazione](requests_backend/README.md)
 
 ## Flusso
 
@@ -30,14 +32,15 @@ Con `GitHub Pages` invece:
 2. Fa login con Google
 3. Il frontend ottiene un `idToken`
 4. Il frontend chiama Apps Script tramite `JSONP`
-5. Apps Script verifica il token e controlla l'ownership degli eventi
+5. Apps Script verifica il token o la sessione e l'abilitazione dell'utente
+6. Il Worker controlla la proprietà delle richieste nelle query D1
 
 ## Regola anti-duplicato
 
 Lo stesso utente non può salvare due richieste della stessa tipologia sulla stessa
 giornata. La regola vale anche per intervalli di più giorni che si sovrappongono.
-Il frontend segnala subito il conflitto e il backend ripete il controllo sotto lock,
-così due salvataggi simultanei non possono creare il duplicato.
+Il frontend segnala subito il conflitto e i trigger D1 proteggono anche da
+salvataggi simultanei. Le eccezioni storiche sono circoscritte agli eventi importati.
 
 ## Giornate con molte richieste
 
@@ -55,6 +58,11 @@ Per un calendario condiviso e un uso normale e' una soluzione pratica. Per paylo
 ## Setup rapido
 
 ### 1. Backend Apps Script
+
+Prima di attivare il backend, applicare le migrazioni D1 e pubblicare
+`requests_backend/worker.ts` con il binding `REQUESTS` e il segreto
+`BRIDGE_TOKEN`. Configurare lo stesso valore nella proprietà privata dello
+script `REQUESTS_BRIDGE_TOKEN` e verificare l'URL del Worker in `requestsApi_`.
 
 1. Crea un progetto Apps Script nuovo
 2. Copia dentro:

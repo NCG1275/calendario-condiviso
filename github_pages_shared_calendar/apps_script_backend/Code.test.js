@@ -78,7 +78,7 @@ const codedLabels = [
   '8-14', '8-15', '8-16', '8-20', '14-20', '20-24', '0-8',
   'R', 'RS', 'RO', 'RF', 'F', 'PT', 'CSM', 'CSNM', 'CS', 'C',
   'AGGPF', 'AGGPO', 'AGGP', 'AF', 'AO', 'M', 'L.104', 'L', 'REP GIORNO', 'REP NOTTE',
-  '8-20 - CALÒ+END', 'AGGP**',
+  '8-20 - CALÃ’+END', 'AGGP**',
 ];
 const validCodedEvents = codedLabels.map(summary => publishedEvent(summary, '2026-10-26', {
   description: 'Nota privata',
@@ -147,7 +147,24 @@ assert.equal(calendarReads, readsBefore);
 console.log('Authenticated group shifts, pagination, partial failures and privacy tests OK');
 
 // A persistent session can access shared requests, but ownership still applies.
-context.listEvents_ = () => [];
+context.Utilities.formatDate = date => date.toISOString().slice(0, 10);
+properties.set('REQUESTS_BRIDGE_TOKEN', 'test-bridge');
+const calls = [];
+context.UrlFetchApp = {
+  fetch(url, options) {
+    assert.equal(options.headers.Authorization, 'Bearer test-bridge');
+    assert.equal(options.followRedirects, false);
+    const call = JSON.parse(options.payload);
+    assert.equal(call.user.email, 'giannicola.aru@gmail.com');
+    calls.push(call);
+    return {
+      getResponseCode: () => call.payload.id === 'foreign' ? 403 : 200,
+      getContentText: () => call.payload.id === 'foreign'
+        ? JSON.stringify({ error: 'Richiesta non modificabile.' })
+        : JSON.stringify(call.action === 'bootstrap' ? [] : { ok: true }),
+    };
+  },
+};
 assert.equal(context.getBootstrapData_('', validSession.sessionToken).user.email, 'giannicola.aru@gmail.com');
 for (const operation of [
   () => context.getBootstrapData_('google-token', 'invalid'),
@@ -155,23 +172,14 @@ for (const operation of [
   () => context.updateOwnedEvent_({}, 'google-token', 'invalid'),
   () => context.deleteOwnedEvent_('event', 'google-token', 'invalid'),
 ]) assert.throws(operation, /Sessione dispositivo scaduta/);
-context.validatePayload_ = () => {};
-context.assertNoDuplicateRequest_ = () => {};
-let writes = 0;
-context.Calendar.Events.get = () => ({ extendedProperties: { private: { ownerEmail: 'other@example.test' } } });
-context.Calendar.Events.update = () => { writes++; };
-context.Calendar.Events.remove = () => { writes++; };
-assert.throws(() => context.updateOwnedEvent_({ id: 'foreign' }, '', validSession.sessionToken), /permess|tuoi|autorizzat/i);
-assert.throws(() => context.deleteOwnedEvent_('foreign', '', validSession.sessionToken), /permess|tuoi|autorizzat/i);
-assert.equal(writes, 0);
-context.Calendar.Events.insert = event => { writes++; return { ...event, id: 'own' }; };
-context.Calendar.Events.get = () => ({ extendedProperties: { private: { ownerEmail: 'giannicola.aru@gmail.com' } } });
-context.Calendar.Events.update = event => { writes++; return { ...event, id: 'own' }; };
+assert.equal(calls.length, 1);
 const ownPayload = { id: 'own', summary: 'FERIE', start: '2026-11-02', end: '2026-11-03' };
-assert.equal(context.createOwnedEvent_(ownPayload, '', validSession.sessionToken).canEdit, true);
-assert.equal(context.updateOwnedEvent_(ownPayload, '', validSession.sessionToken).canEdit, true);
+assert.equal(context.createOwnedEvent_(ownPayload, '', validSession.sessionToken).ok, true);
+assert.equal(context.updateOwnedEvent_(ownPayload, '', validSession.sessionToken).ok, true);
 assert.equal(context.deleteOwnedEvent_('own', '', validSession.sessionToken).ok, true);
-assert.equal(writes, 3);
+assert.deepEqual(calls.map(call => call.action), ['bootstrap', 'create', 'update', 'delete']);
+assert.throws(() => context.updateOwnedEvent_({ ...ownPayload, id: 'foreign' }, '', validSession.sessionToken), /non modificabile/);
+assert.throws(() => context.deleteOwnedEvent_('foreign', '', validSession.sessionToken), /non modificabile/);
 context.revokeDeviceSession_(validSession.sessionToken);
 assert.throws(() => context.getBootstrapData_('', validSession.sessionToken), /Sessione dispositivo scaduta/);
 console.log('Persistent shared-calendar sessions, revocation and ownership checks OK');

@@ -1,15 +1,22 @@
 # Archivio delle richieste
 
-GitHub Pages ospita l'interfaccia. Il backend previsto è un Cloudflare Worker in
+GitHub Pages ospita l'interfaccia. Il backend è un Cloudflare Worker in
 TypeScript con un database D1 accessibile tramite un binding del Worker. Il
 repository contiene codice e migrazioni SQL. Backup, dati reali, credenziali e
 configurazioni degli account autorizzati si conservano fuori dal repository e
 dagli artefatti delle build.
 
 Lo schema in `migrations/` riguarda le richieste della pagina principale. I turni
-pubblicati seguono il loro flusso attuale. La migrazione SQL crea soltanto lo
-schema. Il Worker e la scrittura su D1 verranno implementati prima del passaggio
-in produzione.
+pubblicati seguono il loro flusso su Google Calendar. Per le richieste, Apps
+Script verifica l'identità Google o la sessione del dispositivo e inoltra al
+Worker soltanto l'identità verificata e i dati dell'operazione. Le scritture
+successive al passaggio avvengono esclusivamente su D1.
+
+Il Worker usa il binding D1 `REQUESTS` e un segreto `BRIDGE_TOKEN`. Lo stesso
+valore è configurato nelle proprietà private di Apps Script come
+`REQUESTS_BRIDGE_TOKEN`. Il browser usa il deployment Apps Script esistente.
+Per provare creazione, modifica, cancellazione e permessi con dati sintetici
+eseguire `node worker.test.mts` da questa cartella.
 
 ## Regole dell'API
 
@@ -27,8 +34,8 @@ in produzione.
   l'importazione, come nell'app attuale. I vincoli SQLite impediscono inserimenti,
   modifiche e ripristini sovrapposti per la stessa persona e tipologia.
 - Registrare una cancellazione con `deleted_at` e ometterla dalla griglia. La
-  conservazione dei record cancellati va definita insieme alla conservazione
-  dei backup prima del passaggio in produzione.
+  durata di conservazione dei record cancellati è da definire. Il Worker
+  conserva le righe cancellate e non esegue eliminazioni fisiche.
 
 ## Migrazione senza perdita di dati
 

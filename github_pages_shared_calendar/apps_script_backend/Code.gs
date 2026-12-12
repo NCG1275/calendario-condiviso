@@ -407,7 +407,7 @@ const PUBLISHED_DESTINATIONS = new Set([
   'CH.GEN', 'CH.URG', 'COLOP', 'DS', 'SG', 'G', 'GPO', 'OCUL.PED', 'OCUL.POL',
   'ORL', 'ORL.PED', 'EMO', 'ENDO', 'GINE', 'ORTO', 'PLAST', 'RADIOLOGIA', 'VASC',
   // Destination labels published by the desktop planner.
-  'CALÒ', 'PISANU', 'ZORCOLO', 'END',
+  'CALÃ’', 'PISANU', 'ZORCOLO', 'END',
 ]);
 
 function mapShiftEventForClient_(event) {
@@ -443,6 +443,29 @@ function getAuthenticatedUser_(idToken, sessionToken) {
   return sessionToken ? getDeviceSessionUser_(sessionToken) : getVerifiedUser_(idToken);
 }
 
+function requestsApi_(action, user, payload) {
+  const token = PropertiesService.getScriptProperties().getProperty('REQUESTS_BRIDGE_TOKEN');
+  if (!token) throw new Error('Archivio richieste non configurato.');
+  const response = UrlFetchApp.fetch('https://calendario-condiviso-richieste.ncg1275.workers.dev/requests', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + token },
+    followRedirects: false,
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      action: action,
+      user: { email: user.email, name: resolveOwnerName_(user.email, user.name) },
+      payload: payload,
+    }),
+  });
+  const status = response.getResponseCode();
+  if (status === 200) return JSON.parse(response.getContentText());
+  if ([400, 403, 409].indexOf(status) !== -1) {
+    throw new Error(JSON.parse(response.getContentText()).error);
+  }
+  throw new Error('Archivio richieste temporaneamente non disponibile.');
+}
+
 function getBootstrapData_(idToken, sessionToken) {
   const user = getAuthenticatedUser_(idToken, sessionToken);
   const now = new Date();
@@ -451,118 +474,29 @@ function getBootstrapData_(idToken, sessionToken) {
   return {
     user: user,
     config: { lookaheadDays: CONFIG.LOOKAHEAD_DAYS },
-    events: listEvents_(user.email, min, max),
+    events: requestsApi_('bootstrap', user, {
+      start: Utilities.formatDate(min, 'Europe/Rome', 'yyyy-MM-dd'),
+      end: Utilities.formatDate(max, 'Europe/Rome', 'yyyy-MM-dd'),
+    }),
   };
 }
 
 function createOwnedEvent_(payload, idToken, sessionToken) {
   const user = getAuthenticatedUser_(idToken, sessionToken);
   validatePayload_(payload);
-  const ownerName = resolveOwnerName_(user.email, user.name);
-
-  return withRequestLock_(function() {
-    assertNoDuplicateRequest_(payload, user.email);
-
-    const event = {
-      summary: payload.summary.trim(),
-      description: String(payload.description || '').trim(),
-      location: String(payload.location || '').trim(),
-      start: buildAllDayDateObject_(payload.start),
-      end: buildAllDayDateObject_(payload.end),
-      extendedProperties: {
-        private: {
-          ownerEmail: user.email,
-          ownerName: ownerName,
-        },
-      },
-    };
-
-    const created = Calendar.Events.insert(event, CONFIG.SHARED_CALENDAR_ID);
-    return mapEventForClient_(created, user.email);
-  });
+  return requestsApi_('create', user, payload);
 }
 
 function updateOwnedEvent_(payload, idToken, sessionToken) {
   const user = getAuthenticatedUser_(idToken, sessionToken);
   validatePayload_(payload, true);
-  const ownerName = resolveOwnerName_(user.email, user.name);
-
-  return withRequestLock_(function() {
-    const existing = Calendar.Events.get(CONFIG.SHARED_CALENDAR_ID, payload.id);
-    assertOwnership_(existing, user.email);
-    assertNoDuplicateRequest_(payload, user.email, payload.id);
-
-    const updatedEvent = {
-      summary: payload.summary.trim(),
-      description: String(payload.description || '').trim(),
-      location: String(payload.location || '').trim(),
-      start: buildAllDayDateObject_(payload.start),
-      end: buildAllDayDateObject_(payload.end),
-      extendedProperties: existing.extendedProperties || {
-        private: {
-          ownerEmail: user.email,
-          ownerName: ownerName,
-        },
-      },
-    };
-    updatedEvent.extendedProperties.private = updatedEvent.extendedProperties.private || {};
-    updatedEvent.extendedProperties.private.ownerEmail = user.email;
-    updatedEvent.extendedProperties.private.ownerName = ownerName;
-
-    const updated = Calendar.Events.update(updatedEvent, CONFIG.SHARED_CALENDAR_ID, payload.id);
-    return mapEventForClient_(updated, user.email);
-  });
+  return requestsApi_('update', user, payload);
 }
 
 function deleteOwnedEvent_(eventId, idToken, sessionToken) {
   const user = getAuthenticatedUser_(idToken, sessionToken);
-  if (!eventId) {
-    throw new Error('ID evento mancante.');
-  }
-  const existing = Calendar.Events.get(CONFIG.SHARED_CALENDAR_ID, eventId);
-  assertOwnership_(existing, user.email);
-  Calendar.Events.remove(CONFIG.SHARED_CALENDAR_ID, eventId);
-  return { ok: true, id: eventId };
-}
-
-function listEvents_(currentEmail, timeMin, timeMax) {
-  const response = Calendar.Events.list(CONFIG.SHARED_CALENDAR_ID, {
-    singleEvents: true,
-    orderBy: 'startTime',
-    timeMin: timeMin.toISOString(),
-    timeMax: timeMax.toISOString(),
-    maxResults: 2500,
-  });
-
-  const items = response.items || [];
-  return items
-    .filter(function(item) {
-      return item.status !== 'cancelled';
-    })
-    .map(function(item) {
-      return mapEventForClient_(item, currentEmail);
-    });
-}
-
-function mapEventForClient_(event, currentEmail) {
-  const ownerEmail =
-    (((event.extendedProperties || {}).private || {}).ownerEmail || '').toLowerCase();
-  const storedOwnerName =
-    (((event.extendedProperties || {}).private || {}).ownerName || '').trim();
-  const ownerName = resolveOwnerName_(ownerEmail, storedOwnerName);
-  return {
-    id: event.id,
-    summary: event.summary || '(Senza titolo)',
-    description: event.description || '',
-    location: event.location || '',
-    start: (event.start && (event.start.dateTime || event.start.date)) || '',
-    end: (event.end && (event.end.dateTime || event.end.date)) || '',
-    created: event.created || '',
-    updated: event.updated || '',
-    ownerEmail: ownerEmail,
-    ownerName: ownerName,
-    canEdit: ownerEmail === String(currentEmail || '').toLowerCase(),
-  };
+  if (!eventId) throw new Error('ID evento mancante.');
+  return requestsApi_('delete', user, { id: eventId });
 }
 
 function resolveOwnerName_(email, fallbackName) {
@@ -631,7 +565,7 @@ function validateAuthorizedUser_(user) {
   }
 
   if (CONFIG.REVOKED_EMAILS.indexOf(email) !== -1) {
-    throw new Error('Questo account non è autorizzato ad accedere.');
+    throw new Error('Questo account non Ã¨ autorizzato ad accedere.');
   }
 
   const configuredAllowedEmails = getJsonScriptProperty_('ALLOWED_EMAILS_JSON', CONFIG.ALLOWED_EMAILS || []);
@@ -641,7 +575,7 @@ function validateAuthorizedUser_(user) {
       }).filter(Boolean)
     : [];
   if (allowedEmails.length && allowedEmails.indexOf(email) === -1) {
-    throw new Error('Questo account non è autorizzato ad accedere.');
+    throw new Error('Questo account non Ã¨ autorizzato ad accedere.');
   }
 
   if (CONFIG.ALLOWED_DOMAIN) {
@@ -664,15 +598,7 @@ function getJsonScriptProperty_(name, fallbackValue) {
   try {
     return JSON.parse(raw);
   } catch (error) {
-    throw new Error(name + ' non è un JSON valido.');
-  }
-}
-
-function assertOwnership_(event, email) {
-  const ownerEmail =
-    (((event.extendedProperties || {}).private || {}).ownerEmail || '').toLowerCase();
-  if (!ownerEmail || ownerEmail !== String(email || '').toLowerCase()) {
-    throw new Error('Puoi modificare solo i tuoi eventi.');
+    throw new Error(name + ' non Ã¨ un JSON valido.');
   }
 }
 
@@ -684,73 +610,6 @@ function withRequestLock_(callback) {
   } finally {
     lock.releaseLock();
   }
-}
-
-function assertNoDuplicateRequest_(payload, ownerEmail, excludedEventId) {
-  const requestedType = normalizeRequestType_(payload.summary);
-  const requestedStart = isoDateOnly_(payload.start);
-  const requestedEnd = isoDateOnly_(payload.end);
-  const normalizedOwnerEmail = String(ownerEmail || '').trim().toLowerCase();
-  const excludedId = String(excludedEventId || '').trim();
-  let pageToken = '';
-
-  do {
-    const options = {
-      singleEvents: true,
-      timeMin: new Date(requestedStart + 'T00:00:00Z').toISOString(),
-      timeMax: new Date(requestedEnd + 'T00:00:00Z').toISOString(),
-      maxResults: 2500,
-      showDeleted: false,
-    };
-    if (pageToken) {
-      options.pageToken = pageToken;
-    }
-
-    const response = Calendar.Events.list(CONFIG.SHARED_CALENDAR_ID, options);
-    const items = response.items || [];
-
-    for (let i = 0; i < items.length; i += 1) {
-      const existing = items[i];
-      if (existing.status === 'cancelled') continue;
-      if (excludedId && String(existing.id || '') === excludedId) continue;
-      if (normalizeRequestType_(existing.summary) !== requestedType) continue;
-
-      const existingOwnerEmail =
-        (((existing.extendedProperties || {}).private || {}).ownerEmail || '')
-          .trim()
-          .toLowerCase();
-      if (!existingOwnerEmail || existingOwnerEmail !== normalizedOwnerEmail) continue;
-
-      const existingStartValue =
-        existing.start && (existing.start.date || existing.start.dateTime);
-      const existingEndValue =
-        existing.end && (existing.end.date || existing.end.dateTime);
-      if (!existingStartValue || !existingEndValue) continue;
-
-      const existingStart = isoDateOnly_(existingStartValue);
-      const existingEnd = isoDateOnly_(existingEndValue);
-      if (requestedStart < existingEnd && existingStart < requestedEnd) {
-        const duplicateDay = requestedStart > existingStart ? requestedStart : existingStart;
-        throw new Error(
-          'Richiesta non salvata: una richiesta identica è già stata salvata per il giorno ' +
-          formatItalianDate_(duplicateDay) +
-          '.'
-        );
-      }
-    }
-
-    pageToken = String(response.nextPageToken || '');
-  } while (pageToken);
-}
-
-function normalizeRequestType_(value) {
-  return String(value || '').trim().toUpperCase();
-}
-
-function formatItalianDate_(isoDate) {
-  const parts = String(isoDate || '').split('-');
-  if (parts.length !== 3) return String(isoDate || '');
-  return parts[2] + '/' + parts[1] + '/' + parts[0];
 }
 
 function validatePayload_(payload, requireId) {
@@ -774,30 +633,6 @@ function validatePayload_(payload, requireId) {
   if (end <= start) {
     throw new Error('Il giorno finale deve essere successivo al giorno iniziale.');
   }
-}
-
-function buildAllDayDateObject_(value) {
-  return {
-    date: isoDateOnly_(value),
-  };
-}
-
-function isoDateOnly_(value) {
-  const date = new Date(value);
-  if (isNaN(date.getTime())) {
-    throw new Error('Data non valida.');
-  }
-  const year = String(date.getUTCFullYear());
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(date.getUTCDate()).padStart(2, '0');
-  return year + '-' + month + '-' + day;
-}
-
-function buildDateTimeObject_(value, timeZone) {
-  return {
-    dateTime: new Date(value).toISOString(),
-    timeZone: timeZone || Session.getScriptTimeZone() || 'Europe/Rome',
-  };
 }
 
 function parsePayload_(encodedPayload) {
