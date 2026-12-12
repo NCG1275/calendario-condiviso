@@ -532,13 +532,14 @@ button:disabled { opacity: 0.55; cursor: default; }
 }
 
 .day-cell {
-  min-height: 182px;
+  /* Spazio uniforme per otto richieste e il conteggio delle altre. */
+  height: 248px;
   padding: 8px 8px 10px;
   border-right: 1px solid rgba(221, 209, 195, 0.6);
   border-bottom: 1px solid rgba(221, 209, 195, 0.6);
   background: rgba(255,255,255,.92);
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 4px;
   cursor: pointer;
 }
@@ -602,6 +603,8 @@ button:disabled { opacity: 0.55; cursor: default; }
 }
 
 .day-events {
+  min-height: 0;
+  overflow-y: auto;
   display: grid;
   gap: 2px;
   align-content: start;
@@ -1111,7 +1114,6 @@ button.danger { border-color: rgba(189, 85, 71, 0.24); background: #f5ded9; colo
 }
 
 .day-cell {
-  min-height: 166px;
   border-color: rgba(83, 116, 111, 0.14);
   background: rgba(255, 255, 255, 0.7);
   transition: background 0.14s ease, box-shadow 0.14s ease;
@@ -1605,11 +1607,9 @@ input:focus, textarea:focus, .picker-trigger:focus { border-color: #4b8b84; box-
   }
   .week-row { display: contents; }
   .month-grid .day-cell {
-    min-height: 112px;
     border: 0;
     background: #fffefa;
   }
-  .month-grid .day-cell:has(.day-events:empty) { min-height: 84px; }
   .month-grid .day-cell.other-month { background: #edf2ef; }
   .month-grid .day-cell.today { background: #fff4e7; }
   .day-head { padding-inline: 5px; gap: 3px; }
@@ -1619,9 +1619,9 @@ input:focus, textarea:focus, .picker-trigger:focus { border-color: #4b8b84; box-
   .day-month { font-size: .56rem; }
   .day-request-count { min-width: 24px; padding-inline: 4px; gap: 2px; }
   .day-events .mini-event {
-    min-height: 26px;
+    min-height: 20px;
     margin-inline: -3px;
-    padding: 4px 6px;
+    padding: 2px 6px;
     border-radius: 6px;
     font-size: .76rem;
     line-height: 1.2;
