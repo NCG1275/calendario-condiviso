@@ -660,7 +660,11 @@ function renderMonthGrid() {
       const formattedLabel = formatMiniEvent(event, entry.segmentType);
       const label = escapeHtml(formattedLabel || (isMine ? event.summary : ''));
       if (!isMine) {
-        return `<div class="mini-event${mineClass}${segmentClass}" data-action="locked-event">${label}</div>`;
+        // Quando la richiesta continua su una nuova riga, il colore da solo non identifica la richiesta.
+        const content = entry.segmentType === 'middle'
+          ? `<span class="continuation-label">${escapeHtml(event.summary || '')}</span>`
+          : label;
+        return `<div class="mini-event${mineClass}${segmentClass}" data-action="locked-event">${content}</div>`;
       }
       return `<div role="button" tabindex="0" class="mini-event${mineClass}${segmentClass}" data-action="edit" data-id="${event.id}">${label}</div>`;
     }).join('');

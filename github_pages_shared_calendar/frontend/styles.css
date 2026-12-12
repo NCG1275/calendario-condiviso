@@ -865,45 +865,6 @@ hr {
     width: 100%;
   }
 
-  .month-grid-wrap {
-    display: block;
-    width: 100%;
-    overflow-x: auto;
-    overflow-y: hidden;
-    margin-inline: -6px;
-    padding-inline: 6px;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .calendar-shell {
-    display: block;
-    width: 720px;
-    min-width: 720px;
-    max-width: none;
-    border-radius: 16px;
-  }
-
-  .weekdays,
-  .week-row {
-    display: grid;
-    width: 720px;
-    min-width: 720px;
-    max-width: 720px;
-    grid-template-columns: repeat(7, calc(720px / 7));
-    grid-auto-flow: row;
-  }
-
-  .month-grid {
-    display: block;
-    width: 720px;
-    min-width: 720px;
-  }
-
-  .day-cell {
-    width: calc(720px / 7);
-    min-height: 200px;
-  }
-
   #openCreateModalButton {
     width: auto !important;
     max-width: none;
@@ -932,7 +893,7 @@ hr {
 html { min-height: 100%; }
 
 body {
-  min-width: 320px;
+  min-width: 0;
   min-height: 100vh;
   font-family: "DM Sans", system-ui, sans-serif;
   background:
@@ -1624,3 +1585,71 @@ input:focus, textarea:focus, .picker-trigger:focus { border-color: #4b8b84; box-
 .is-loading-operation .operation-card > div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @keyframes operation-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .operation-spinner { animation: none; } }
+
+/* Ogni data conserva intestazione e richieste anche quando la settimana va a capo. */
+.calendar-stack, .day-cell, .day-events { grid-template-columns: minmax(0, 1fr); }
+.day-cell, .mini-event, .user-card, .user-card > div { min-width: 0; }
+.user-name, .app-status, .modal-meta, .modal-status, .picker-option { overflow-wrap: anywhere; }
+.welcome-screen, .welcome-signin { grid-template-columns: minmax(0, 1fr); }
+.mini-event, .day-overflow-note { white-space: normal; overflow-wrap: anywhere; }
+.day-events { margin-inline: -8px; padding-inline: 8px; }
+.calendar-shell { container-type: inline-size; }
+.continuation-label { display: none; }
+
+/* Sotto sette colonne da 148px le date scorrono in ordine, senza spazi vuoti a fine settimana. */
+@container (width < 1036px) {
+  .month-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+    gap: 1px;
+    background: var(--line);
+  }
+  .week-row { display: contents; }
+  .month-grid .day-cell {
+    min-height: 112px;
+    border: 0;
+    background: #fffefa;
+  }
+  .month-grid .day-cell:has(.day-events:empty) { min-height: 84px; }
+  .month-grid .day-cell.other-month { background: #edf2ef; }
+  .month-grid .day-cell.today { background: #fff4e7; }
+  .day-head { padding-inline: 5px; gap: 3px; }
+  .day-date { gap: 3px; }
+  .day-date-badge { height: 27px; padding-inline: 4px; gap: 3px; }
+  .day-weekday { font-size: .64rem; }
+  .day-month { font-size: .56rem; }
+  .day-request-count { min-width: 24px; padding-inline: 4px; gap: 2px; }
+  .day-events .mini-event {
+    min-height: 26px;
+    margin-inline: -3px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    font-size: .76rem;
+    line-height: 1.2;
+    justify-content: flex-start;
+  }
+  .continuation-label { display: inline; }
+  .month-grid .empty { grid-column: 1 / -1; }
+}
+
+@media (max-width: 720px) {
+  .hero-top { flex-wrap: wrap; gap: 8px; }
+  .account-panel { width: 100%; justify-content: space-between; }
+  .account-panel .user-card { max-width: calc(100% - 65px); padding: 3px 8px 3px 3px; }
+  .calendar-nav, .shifts-access { width: 100%; }
+  .calendar-heading { justify-content: stretch; grid-template-columns: minmax(0, 1fr); }
+  .calendar-title-row { justify-content: space-between; }
+  .calendar-title { font-size: 1.05rem; text-align: center; }
+  .shifts-access .personal-shifts-button { flex: 1; min-width: 0; white-space: normal; }
+}
+
+@media (max-width: 560px) {
+  .shell { padding-inline: 5px; }
+  .panel { padding: 10px 4px; }
+  .calendar-actions { padding-inline: 5px; }
+  .app-status, .toolbar { margin-inline: 5px; }
+  .calendar-shell { border-radius: 10px; }
+  .modal-form .two-cols { grid-template-columns: minmax(0, 1fr); }
+  .modal-form input, .modal-form label { min-width: 0; }
+  .hero .eyebrow { letter-spacing: .06em; }
+}
