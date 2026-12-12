@@ -127,95 +127,52 @@ function handleApiGet_(params) {
   }
 }
 
-function getPersonalShifts_(payload, idToken, sessionToken) {
-  const user = sessionToken ? getDeviceSessionUser_(sessionToken) : getVerifiedUser_(idToken);
-  const range = validateShiftRange_(payload);
-  const ownerName = resolveOwnerName_(user.email, user.name);
-  const calendarSummary = resolveShiftCalendarSummary_(user.email, ownerName);
-  const calendarId = findCalendarIdBySummary_(calendarSummary);
-  const response = Calendar.Events.list(calendarId, {
-    singleEvents: true,
-    showDeleted: false,
-    orderBy: 'startTime',
-    timeMin: range.start.toISOString(),
-    timeMax: range.end.toISOString(),
-    maxResults: 500,
+function readOfficialShifts_(action, payload) {
+  const secret = PropertiesService.getScriptProperties().getProperty('REQUESTS_BRIDGE_TOKEN');
+  if (!secret) throw new Error('Archivio turni non configurato.');
+  const key = Utilities.computeHmacSha256Signature('turni-ufficiali:read:v1', secret)
+    .map(function(byte) { return ('0' + (byte & 255).toString(16)).slice(-2); }).join('');
+  const response = UrlFetchApp.fetch('https://calendario-turni-ufficiali.ncg1275.workers.dev/shifts', {
+    method: 'post', contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + key },
+    followRedirects: false, muteHttpExceptions: true,
+    payload: JSON.stringify({ action: action, payload: payload }),
   });
-
-  return {
-    user: user,
-    ownerName: ownerName,
-    calendarName: calendarSummary,
-    range: { start: payload.start, end: payload.end },
-    updatedAt: new Date().toISOString(),
-    events: (response.items || [])
-      .map(mapShiftEventForClient_)
-      .filter(Boolean),
-  };
+  if (response.getResponseCode() !== 200) throw new Error('Archivio turni temporaneamente non disponibile.');
+  return JSON.parse(response.getContentText());
 }
 
-// Only the published shift labels and dates are shared; no event identifiers,
-// account emails, descriptions or editable request data leave this endpoint.
+function getPersonalShifts_(payload, idToken, sessionToken) {
+  const user = getAuthenticatedUser_(idToken, sessionToken);
+  validateShiftRange_(payload);
+  const ownerName = resolveOwnerName_(user.email, user.name);
+  const calendarName = resolveShiftCalendarSummary_(user.email, ownerName);
+  const doctor = calendarName.replace(/^Turni\s+/i, '').trim();
+  const events = readOfficialShifts_('personalShifts', {
+    start: payload.start, end: payload.end, doctor: doctor,
+  });
+  return { user: user, ownerName: ownerName, calendarName: calendarName,
+    range: { start: payload.start, end: payload.end },
+    updatedAt: new Date().toISOString(), events: events };
+}
+
 function getGroupShifts_(payload, idToken, sessionToken) {
-  if (sessionToken) getDeviceSessionUser_(sessionToken);
-  else getVerifiedUser_(idToken);
+  getAuthenticatedUser_(idToken, sessionToken);
   const range = validateShiftRange_(payload);
   if (range.end.getTime() - range.start.getTime() !== 7 * 86400000) {
     throw new Error('Intervallo settimanale non valido.');
   }
-  const revokedCalendarNames = (CONFIG.REVOKED_EMAILS || []).map(function(email) {
+  const revoked = (CONFIG.REVOKED_EMAILS || []).map(function(email) {
     try {
       return resolveShiftCalendarSummary_(email, resolveOwnerName_(email, '')).trim().toLowerCase();
-    } catch (error) {
-      return '';
-    }
+    } catch (error) { return ''; }
   });
-  const calendars = [];
-  let pageToken = '';
-  do {
-    const options = { maxResults: 250, showHidden: true };
-    if (pageToken) options.pageToken = pageToken;
-    const response = Calendar.CalendarList.list(options);
-    (response.items || []).forEach(function(calendar) {
-      const summary = String(calendar.summary || '').trim();
-      if (/^Turni\s+\S/i.test(summary) && revokedCalendarNames.indexOf(summary.toLowerCase()) === -1) calendars.push(calendar);
+  const colleagues = readOfficialShifts_('groupShifts', {start: payload.start, end: payload.end})
+    .filter(function(row) {
+      return CONFIG.GROUP_DOCTORS.indexOf(row.name) !== -1 &&
+        revoked.indexOf('turni ' + row.name.toLowerCase()) === -1;
     });
-    pageToken = response.nextPageToken || '';
-  } while (pageToken);
-  const colleagues = CONFIG.GROUP_DOCTORS.map(function(name) {
-    const calendar = calendars.find(function(item) {
-      return item.summary.trim().replace(/^Turni\s+/i, '').toLowerCase() === name.toLowerCase();
-    });
-    const colleague = { name: name, events: [], unavailable: false, unpublished: !calendar };
-    if (!calendar) return colleague;
-    try {
-      let eventPageToken = '';
-      do {
-        // Cover both CET and CEST midnights, then select the published local dates.
-        const options = {
-          singleEvents: true, showDeleted: false, orderBy: 'startTime', maxResults: 500,
-          timeMin: payload.start + 'T00:00:00+02:00',
-          timeMax: payload.end + 'T00:00:00+01:00',
-        };
-        if (eventPageToken) options.pageToken = eventPageToken;
-        const response = Calendar.Events.list(calendar.id, options);
-        (response.items || []).forEach(function(event) {
-          const shift = mapShiftEventForClient_(event);
-          if (!shift) return;
-          const date = shift.start.slice(0, 10);
-          if (date >= payload.start && date < payload.end) {
-            colleague.events.push({ summary: shift.summary, start: date });
-          }
-        });
-        eventPageToken = response.nextPageToken || '';
-      } while (eventPageToken);
-    } catch (error) {
-      colleague.events = [];
-      colleague.unavailable = true;
-    }
-    return colleague;
-  });
-  colleagues.sort(function(a, b) { return a.name.localeCompare(b.name, 'it'); });
+  colleagues.sort(function(a,b) { return a.name.localeCompare(b.name, 'it'); });
   return { colleagues: colleagues, updatedAt: new Date().toISOString() };
 }
 
@@ -379,21 +336,6 @@ function resolveShiftCalendarSummary_(email, ownerName) {
     throw new Error('Nessun calendario turni associato a questo account.');
   }
   return summary;
-}
-
-function findCalendarIdBySummary_(summary) {
-  let pageToken = '';
-  do {
-    const options = { maxResults: 250, showHidden: true };
-    if (pageToken) options.pageToken = pageToken;
-    const response = Calendar.CalendarList.list(options);
-    const match = (response.items || []).find(function(item) {
-      return String(item.summary || '').trim().toLowerCase() === String(summary).trim().toLowerCase();
-    });
-    if (match && match.id) return match.id;
-    pageToken = String(response.nextPageToken || '');
-  } while (pageToken);
-  throw new Error('Calendario non disponibile: ' + summary + '.');
 }
 
 // SHIFT_DEFINITIONS, NON_TIMED_ASSIGNMENTS and legacy aliases supported by the planner.

@@ -100,37 +100,37 @@ const rejectedShifts = [
   publishedEvent('REP GIORNO', '2026-10-26', { extendedProperties: {} }),
   publishedEvent('8-14', '2026-10-27', { status: 'cancelled' }),
 ];
-context.Calendar = {
-  CalendarList: { list(options) {
-    calendarReads += 1;
-    return options.pageToken ? { items: [{ id: 'unmapped', summary: 'Turni Del Rio' }, { id: 'missing', summary: 'Turni Corda' }, { id: 'cardia', summary: 'Turni Cardia' }] }
-      : { items: [{ id: 'aru', summary: 'Turni Aru' }, { id: 'private', summary: 'Calendario privato' }, { id: 'revoked', summary: 'Turni Masillo' }], nextPageToken: 'next' };
-  } },
-  Events: { list(id, options) {
-    assert.notEqual(id, 'private');
-    assert.notEqual(id, 'revoked');
-    assert.equal(options.timeMin, '2026-10-26T00:00:00+02:00');
-    assert.equal(options.timeMax, '2026-11-02T00:00:00+01:00');
-    if (id === 'missing') throw new Error('Calendar unavailable');
-    if (id === 'cardia') return { items: [publishedEvent('20-24', '2026-10-28')] };
-    if (options.pageToken) return { items: [publishedEvent('14-20', '2026-10-27')] };
-    return { items: [
-      validShift,
-      ...validCodedEvents,
-      publishedEvent('8-14', '2026-11-02'),
-      ...rejectedShifts,
-    ], nextPageToken: 'more' };
-  } },
-};
+properties.set('REQUESTS_BRIDGE_TOKEN', 'test-bridge');
+context.Utilities.computeHmacSha256Signature = (data, key) => Array.from(crypto.createHmac('sha256',key).update(data).digest());
+const coded = [validShift, ...validCodedEvents, ...rejectedShifts].map(context.mapShiftEventForClient_).filter(Boolean);
+context.UrlFetchApp = { fetch(url, options) {
+  assert.ok(url.endsWith('/shifts'));
+  assert.equal(options.headers.Authorization, 'Bearer ' + crypto.createHmac('sha256','test-bridge').update('turni-ufficiali:read:v1').digest('hex'));
+  calendarReads++;
+  const {action,payload} = JSON.parse(options.payload);
+  assert.equal(payload.start, '2026-10-26');
+  if (action === 'personalShifts') {
+    assert.equal(payload.doctor,'Corda');
+    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(coded)};
+  }
+  assert.equal(action, 'groupShifts');
+  const rows = vm.runInContext('CONFIG.GROUP_DOCTORS',context).map(name=>({
+    name, events:name==='Aru' ? coded.map(e=>({summary:e.summary,start:e.start.slice(0,10)})) :
+      name==='Cardia' ? [{summary:'20-24',start:'2026-10-28'}] : [],
+    unavailable:false, unpublished:!['Aru','Cardia'].includes(name)
+  }));
+  return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(rows)};
+}};
+const shiftService = context.UrlFetchApp;
 const group = context.getGroupShifts_({ start: '2026-10-26', end: '2026-11-02' }, 'token', '');
-assert.equal(calendarReads, 2);
+assert.equal(calendarReads, 1);
 assert.equal(group.colleagues.map(c => c.name).join(','), 'Aru,Cabianca,Cardia,Casula,Corda,Del Rio,Desogus,Mattana,Pili,Piras D,Piras F,Pistincu,Pitzalis,Puddu,Sanna,Tolu');
 assert.equal(group.colleagues.find(c => c.name === 'Cardia').unpublished, false);
 assert.equal(group.colleagues.find(c => c.name === 'Cardia').events[0].summary, '20-24');
 assert.deepEqual(Array.from(group.colleagues[0].events, event => event.summary),
-  ['8-14** - ORL.PED.RB+GINE', ...codedLabels, '14-20']);
-assert.equal(group.colleagues.find(c => c.name === 'Corda').unavailable, true);
-assert.equal(group.colleagues.find(c => c.name === 'Corda').unpublished, false);
+  ['8-14** - ORL.PED.RB+GINE', ...codedLabels]);
+assert.equal(group.colleagues.find(c => c.name === 'Corda').unavailable, false);
+assert.equal(group.colleagues.find(c => c.name === 'Corda').unpublished, true);
 assert.equal(group.colleagues.find(c => c.name === 'Mattana').unpublished, true);
 assert.equal(group.colleagues.find(c => c.name === 'Mattana').unavailable, false);
 assert.equal(group.colleagues.find(c => c.name === 'Aru').unpublished, false);
@@ -144,7 +144,7 @@ const readsBefore = calendarReads;
 assert.throws(() => context.getGroupShifts_({ start: '2026-10-26', end: '2026-11-02' }, '', ''), /non autenticato/);
 assert.throws(() => context.getGroupShifts_({ start: '2026-10-26', end: '2026-11-02' }, '', 'invalid'), /Sessione dispositivo scaduta/);
 assert.equal(calendarReads, readsBefore);
-console.log('Authenticated group shifts, pagination, partial failures and privacy tests OK');
+console.log('Authenticated group shifts, D1 single fetch and privacy tests OK');
 
 // A persistent session can access shared requests, but ownership still applies.
 context.Utilities.formatDate = date => date.toISOString().slice(0, 10);
@@ -193,12 +193,8 @@ for (const [email, surname] of [
   assert.equal(context.resolveShiftCalendarSummary_(email, owner), 'Turni ' + surname);
 }
 context.getVerifiedUser_ = () => ({email:'cordalaura3@gmail.com', name:'Laura Corda'});
-context.Calendar.CalendarList.list = () => ({items:[{id:'corda-test-calendar',summary:'Turni Corda'}]});
-context.Calendar.Events.list = id => {
-  assert.equal(id,'corda-test-calendar');
-  return { items: [validShift, ...validCodedEvents, ...rejectedShifts] };
-};
-const corda = context.getPersonalShifts_({start:'2026-10-26',end:'2026-11-02'},'synthetic-token','');
+context.UrlFetchApp = shiftService;
+const corda = context.getPersonalShifts_({doctor:'Aru',start:'2026-10-26',end:'2026-11-02'},'synthetic-token','');
 assert.equal(corda.calendarName,'Turni Corda');
 assert.deepEqual(Array.from(corda.events, event => event.summary),
   ['8-14** - ORL.PED.RB+GINE', ...codedLabels]);
