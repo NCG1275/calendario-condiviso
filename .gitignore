@@ -8,6 +8,9 @@ __pycache__/
 
 # output locali
 /planner_data.json
+.wrangler/
+.dev.vars
+.dev.vars.*
 output/
 build_release/
 dist_release/
