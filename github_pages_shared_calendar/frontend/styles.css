@@ -1593,11 +1593,10 @@ input:focus, textarea:focus, .picker-trigger:focus { border-color: #4b8b84; box-
 .welcome-screen, .welcome-signin { grid-template-columns: minmax(0, 1fr); }
 .mini-event, .day-overflow-note { white-space: normal; overflow-wrap: anywhere; }
 .day-events { margin-inline: -8px; padding-inline: 8px; }
-.calendar-shell { container-type: inline-size; }
 .continuation-label { display: none; }
 
 /* Sotto sette colonne da 148px le date scorrono in ordine, senza spazi vuoti a fine settimana. */
-@container (width < 1036px) {
+@media (max-width: 1107px) {
   .month-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
@@ -1632,20 +1631,28 @@ input:focus, textarea:focus, .picker-trigger:focus { border-color: #4b8b84; box-
   .month-grid .empty { grid-column: 1 / -1; }
 }
 
-@container (296px <= width < 446px) {
+/* Tre giorni anche con zoom o barre laterali su smartphone. */
+@media (max-width: 640px) {
   .month-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .day-head { padding-inline: 3px; gap: 2px; }
   .day-request-count-icon { display: none; }
   .day-request-count { min-width: 20px; padding-inline: 3px; }
 }
 
-@container (296px <= width < 360px) {
+@media (max-width: 389px) {
   .day-date { gap: 2px; }
   .day-cell:not(.other-month) .day-month { display: none; }
-  .other-month .day-date:has(+ .day-request-count) { flex-direction: column; }
+  .other-month .day-date { flex-direction: column; }
   .day-date-badge { padding-inline: 2px; gap: 2px; }
   .day-weekday { letter-spacing: 0; }
   .day-events .mini-event { padding-inline: 3px; }
+}
+
+@media (max-width: 319px) {
+  .day-head { flex-wrap: wrap; justify-content: center; }
+  .day-head .day-month { display: none; }
+  .day-events .mini-event { padding-inline: 1px; }
+  .hero-brand { min-width: 0; overflow-wrap: anywhere; }
 }
 
 @media (max-width: 720px) {
