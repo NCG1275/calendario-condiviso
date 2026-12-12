@@ -1632,6 +1632,22 @@ input:focus, textarea:focus, .picker-trigger:focus { border-color: #4b8b84; box-
   .month-grid .empty { grid-column: 1 / -1; }
 }
 
+@container (296px <= width < 446px) {
+  .month-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .day-head { padding-inline: 3px; gap: 2px; }
+  .day-request-count-icon { display: none; }
+  .day-request-count { min-width: 20px; padding-inline: 3px; }
+}
+
+@container (296px <= width < 360px) {
+  .day-date { gap: 2px; }
+  .day-cell:not(.other-month) .day-month { display: none; }
+  .other-month .day-date:has(+ .day-request-count) { flex-direction: column; }
+  .day-date-badge { padding-inline: 2px; gap: 2px; }
+  .day-weekday { letter-spacing: 0; }
+  .day-events .mini-event { padding-inline: 3px; }
+}
+
 @media (max-width: 720px) {
   .hero-top { flex-wrap: wrap; gap: 8px; }
   .account-panel { width: 100%; justify-content: space-between; }
